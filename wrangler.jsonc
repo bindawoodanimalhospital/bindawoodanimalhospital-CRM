@@ -6,6 +6,9 @@
   // nodejs_compat is required by Next.js 16 proxy.ts (Node runtime) on Workers.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // Run the server next to the database (Supabase, AWS Tokyo). Each page makes several database trips;
+  // from Lahore each one took ~230 ms, from Tokyo a few ms. Pages and pictures still come from the nearest edge.
+  "placement": { "region": "aws:ap-northeast-1" },
   "observability": { "enabled": true }
   // NEXT_PUBLIC_* values are built into the app from the environment at build time.
   // The one secret, SUPABASE_SECRET_KEY, is set with `npx wrangler secret put SUPABASE_SECRET_KEY`
