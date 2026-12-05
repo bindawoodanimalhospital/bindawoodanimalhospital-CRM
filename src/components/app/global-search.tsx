@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { preconnect } from "react-dom";
 import {
   ArrowRight, CalendarPlus, Clock, CornerDownLeft, ListOrdered, Loader2, Package, PawPrint, Receipt, Search, ShoppingBag, Ticket,
   User, UserPlus, X, type LucideIcon,
@@ -103,8 +104,15 @@ export function GlobalSearch({ actions = [] }: { actions?: QuickAction[] }) {
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener(OPEN_SEARCH_EVENT, onOpen);
+    // A click or Ctrl+K made before the page finished loading (see the root layout): open now.
+    const w = window as Window & { __searchReady?: boolean; __searchPending?: { q?: string; scope?: Scope } | null };
+    w.__searchReady = true;
+    if (w.__searchPending) { const d = w.__searchPending; w.__searchPending = null; onOpen(new CustomEvent(OPEN_SEARCH_EVENT, { detail: d })); }
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener(OPEN_SEARCH_EVENT, onOpen); };
   }, []);
+
+  // Make sure the connection to the database is open before the first letter is typed.
+  useEffect(() => { if (open) preconnect(process.env.NEXT_PUBLIC_SUPABASE_URL!, { crossOrigin: "anonymous" }); }, [open]);
 
   // Re-read each time the window opens.
   const recent = useMemo(() => (open ? loadRecent() : []), [open]);
@@ -118,7 +126,7 @@ export function GlobalSearch({ actions = [] }: { actions?: QuickAction[] }) {
     const t = setTimeout(async () => {
       const { data } = await createClient().rpc("smart_search", { q: trimmed, p_scope: scope, max_results: 40 });
       if (id === seq.current) setResult({ key, hits: (data ?? []) as Hit[] });
-    }, 160);
+    }, 110);
     return () => clearTimeout(t);
   }, [key, trimmed, scope, searchable]);
   // While the next answer loads, keep the previous one on screen (no flicker between keystrokes).
@@ -150,7 +158,7 @@ export function GlobalSearch({ actions = [] }: { actions?: QuickAction[] }) {
 
   return (
     <>
-      <Button variant="ghost" onClick={() => setOpen(true)}
+      <Button variant="ghost" onClick={() => setOpen(true)} data-open-search=""
         className="h-11 w-full max-w-xl justify-start gap-2.5 rounded-xl bg-muted/80 px-4 font-normal text-muted-foreground ring-1 ring-transparent hover:bg-muted hover:ring-border">
         <Search className="size-[18px]" />
         <span className="truncate">Search owners, pets, phone, bills, products…</span>
