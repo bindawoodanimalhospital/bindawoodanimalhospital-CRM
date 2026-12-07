@@ -18,6 +18,17 @@ export type RetailItem = {
 
 const RETAIL = "id, name, category, brand, sale_price, price_is_editable, unit, track_stock, barcode, sku, family_id, size_label, size_grams, is_available, product_families(name)";
 
+/** The "Other charge" item, used for Miscellaneous items in the pet store (null when it's missing or switched off). */
+export async function miscRetailItem(): Promise<RetailItem | null> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("catalog_items").select(RETAIL).eq("is_active", true).eq("price_is_editable", true)
+    .eq("kind", "service").is("system_role", null).ilike("name", "Other charge").limit(1).maybeSingle();
+  if (!data) return null;
+  const { product_families, ...i } = data;
+  void product_families;
+  return { ...i, sale_price: Number(i.sale_price), size_grams: null, family_name: null, stock: null };
+}
+
 /** Store products matching q (all of them when q is empty, up to `limit`), every size of a matched product included. */
 export async function searchRetail(q: string, limit = 60): Promise<RetailItem[]> {
   await assertCan("pos.use");
@@ -72,7 +83,7 @@ export async function findByCode(code: string): Promise<RetailItem | null> {
 
 export async function posCheckout(input: {
   key: string; customer_id: string | null; pet_id: string | null;
-  lines: { item_id: string; quantity: number; discount_amount?: number; unit_price?: number }[];
+  lines: { item_id: string; quantity: number; discount_amount?: number; unit_price?: number; description?: string }[];
   payments: { method: string; amount: number; reference?: string }[];
   invoice_discount?: number; discount_reason?: string;
   pay_later?: { promised_date: string; reason: string } | null;

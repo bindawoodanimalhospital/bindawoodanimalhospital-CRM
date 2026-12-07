@@ -14,12 +14,13 @@ import { indexItems, matchItems } from "@/lib/product-search";
 import { customerAddress, searchCustomers, type CustomerOption } from "../customers/actions";
 import { findByCode, posCheckout, searchRetail, type RetailItem } from "./actions";
 
-type CartLine = { item: RetailItem; qty: number; discount: number; price: number };
+/** key: the item's id, or a fresh one for each Miscellaneous line (which carries its own description). */
+type CartLine = { key: string; item: RetailItem; qty: number; discount: number; price: number; description?: string };
 type Method = { key: string; label: string; needs_reference: boolean };
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
-export function Register({ initial, popular = [], methods, canDiscount, defaultDeliveryCharge }: {
-  initial: RetailItem[]; popular?: RetailItem[]; methods: Method[]; canDiscount: boolean; defaultDeliveryCharge: number;
+export function Register({ initial, popular = [], misc = null, methods, canDiscount, defaultDeliveryCharge }: {
+  initial: RetailItem[]; popular?: RetailItem[]; misc?: RetailItem | null; methods: Method[]; canDiscount: boolean; defaultDeliveryCharge: number;
 }) {
   const [q, setQ] = useState("");
   // The whole store list, searched here as you type (no waiting on the server); refreshed after each sale for stock.
@@ -59,12 +60,12 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
 
   const add = (item: RetailItem) => {
     if (!item.is_available) { toast.error(`${item.name} is marked “not available” — switch it on in Inventory if it's back in the shop.`); return; }
-    const inCart = cart.find((c) => c.item.id === item.id)?.qty ?? 0;
+    const inCart = cart.find((c) => c.key === item.id)?.qty ?? 0;
     if (item.stock != null && inCart + 1 > item.stock) { toast.error(`Only ${item.stock} ${item.unit} of ${item.name} in stock.`); return; }
-    setCart((c) => c.some((x) => x.item.id === item.id) ? c.map((x) => x.item.id === item.id ? { ...x, qty: x.qty + 1 } : x) : [...c, { item, qty: 1, discount: 0, price: item.sale_price }]);
+    setCart((c) => c.some((x) => x.key === item.id) ? c.map((x) => x.key === item.id ? { ...x, qty: x.qty + 1 } : x) : [...c, { key: item.id, item, qty: 1, discount: 0, price: item.sale_price }]);
   };
   const setQty = (id: string, qty: number) => setCart((c) => c.flatMap((x) => {
-    if (x.item.id !== id) return [x];
+    if (x.key !== id) return [x];
     if (qty <= 0) { setTimeout(() => scan.current?.focus(), 0); return []; }
     if (x.item.stock != null && qty > x.item.stock) { toast.error(`Only ${x.item.stock} in stock.`); return [x]; }
     return [{ ...x, qty }];
@@ -121,7 +122,7 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
     const saleTotal = total, saleChange = change, wasDelivery = delivery, saleName = customer?.title ?? walkIn;
     const r = await posCheckout({
       key: key.current, customer_id: customer?.id ?? null, pet_id: null,
-      lines: cart.map((l) => ({ item_id: l.item.id, quantity: l.qty, discount_amount: l.discount, unit_price: l.item.price_is_editable ? l.price : undefined })),
+      lines: cart.map((l) => ({ item_id: l.item.id, quantity: l.qty, discount_amount: l.discount, unit_price: l.item.price_is_editable ? l.price : undefined, description: l.description })),
       payments: payNow ? [{ method, amount: Math.min(paid, total), reference }] : [],
       invoice_discount: Number(billDiscount) || 0, discount_reason: discountReason,
       pay_later: mode === "cod" ? { promised_date: todayPK(), reason: "Cash on delivery" }
@@ -166,6 +167,11 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
               onKeyDown={(e) => { if (e.key === "Enter" && items.length === 1) { addAndClear(items[0]); setQ(""); } }} />
           </div>
         </div>
+        {misc && <MiscItem onAdd={(description, amount, qty) => {
+          setLastSale(null);
+          setCart((c) => [...c, { key: `misc-${newKey()}`, item: misc, qty, discount: 0, price: amount, description }]);
+          setTimeout(() => scan.current?.focus(), 0);
+        }} />}
         {!q && popular.length > 0 && (
           <div>
             <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Zap className="size-3.5 text-brand" /> Quick picks — best sellers this month</p>
@@ -213,22 +219,22 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
           {cart.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">Scan or tap products to add them.</p> : (
             <ul className="grid gap-2">
               {cart.map((l) => (
-                <li key={l.item.id} className="rounded-xl bg-surface p-2.5 ring-1 ring-border">
+                <li key={l.key} className="rounded-xl bg-surface p-2.5 ring-1 ring-border">
                   <div className="flex items-start gap-2">
-                    <span className="min-w-0 flex-1 text-sm font-medium">{l.item.name}</span>
+                    <span className="min-w-0 flex-1 text-sm font-medium">{l.description ?? l.item.name}{l.description && <span className="block text-[11px] font-normal text-muted-foreground">Miscellaneous</span>}</span>
                     {l.item.price_is_editable && (
                       // Items whose price is set at the till: starts at the list price, can be changed here.
                       <Input className="h-7 w-24 text-right text-xs tabular" inputMode="decimal" aria-label={`Price of ${l.item.name}`} value={l.price || ""}
-                        onChange={(e) => { const v = Number(e.target.value.replace(/[^\d.]/g, "")) || 0; setCart((c) => c.map((x) => x.item.id === l.item.id ? { ...x, price: v } : x)); }} />
+                        onChange={(e) => { const v = Number(e.target.value.replace(/[^\d.]/g, "")) || 0; setCart((c) => c.map((x) => x.key === l.key ? { ...x, price: v } : x)); }} />
                     )}
-                    <Button variant="ghost" size="icon-sm" onClick={() => setQty(l.item.id, 0)} aria-label="Remove"><Trash2 /></Button>
+                    <Button variant="ghost" size="icon-sm" onClick={() => setQty(l.key, 0)} aria-label="Remove"><Trash2 /></Button>
                   </div>
                   <div className="mt-1 flex items-center gap-2">
-                    <Button variant="outline" size="icon-sm" onClick={() => setQty(l.item.id, l.qty - 1)} aria-label="Less"><Minus /></Button>
+                    <Button variant="outline" size="icon-sm" onClick={() => setQty(l.key, l.qty - 1)} aria-label="Less"><Minus /></Button>
                     <span className="w-8 text-center font-semibold tabular">{l.qty}</span>
-                    <Button variant="outline" size="icon-sm" onClick={() => setQty(l.item.id, l.qty + 1)} aria-label="More"><Plus /></Button>
+                    <Button variant="outline" size="icon-sm" onClick={() => setQty(l.key, l.qty + 1)} aria-label="More"><Plus /></Button>
                     {canDiscount && <Input className="h-8 w-20 text-xs" inputMode="decimal" placeholder="Disc." value={l.discount || ""}
-                      onChange={(e) => setCart((c) => c.map((x) => x.item.id === l.item.id ? { ...x, discount: Math.min(Number(e.target.value) || 0, x.price * x.qty) } : x))} />}
+                      onChange={(e) => setCart((c) => c.map((x) => x.key === l.key ? { ...x, discount: Math.min(Number(e.target.value) || 0, x.price * x.qty) } : x))} />}
                     <span className="ml-auto font-bold whitespace-nowrap tabular">{formatPKR(l.price * l.qty - l.discount)}</span>
                   </div>
                 </li>
@@ -422,6 +428,39 @@ function productCards(items: RetailItem[]): Card[] {
   return [...cards.values()]
     .map((c) => ({ ...c, sizes: c.sizes.sort((a, b) => (a.size_grams ?? Infinity) - (b.size_grams ?? Infinity) || a.name.localeCompare(b.name)) }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Something not in the store list: what it is + amount; it goes on the receipt as typed. */
+function MiscItem({ onAdd }: { onAdd: (description: string, amount: number, qty: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const [what, setWhat] = useState("");
+  const [amount, setAmount] = useState("");
+  const [qty, setQty] = useState("1");
+  const ok = what.trim().length >= 2 && Number(amount) > 0 && Number(qty) > 0;
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1.5 justify-self-start text-sm font-semibold text-brand hover:underline">
+      <Plus className="size-4" /> Miscellaneous item <span className="font-normal text-muted-foreground">— not in the store list</span>
+    </button>
+  );
+  return (
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      if (!ok) return;
+      onAdd(what.trim().replace(/\s+/g, " ").slice(0, 120), Number(amount), Number(qty));
+      setWhat(""); setAmount(""); setQty("1"); setOpen(false);
+    }} className="grid gap-2 rounded-2xl bg-surface p-3 ring-1 ring-border sm:grid-cols-[minmax(0,1fr)_8rem_5rem_auto] sm:items-end">
+      <label className="grid gap-1 text-sm"><span className="text-xs font-medium text-muted-foreground">What is it?</span>
+        <Input autoFocus value={what} onChange={(e) => setWhat(e.target.value)} maxLength={120} placeholder="e.g. Loose treats, Gift wrap" /></label>
+      <label className="grid gap-1 text-sm"><span className="text-xs font-medium text-muted-foreground">Amount (Rs.)</span>
+        <Input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="text-right tabular" placeholder="0" /></label>
+      <label className="grid gap-1 text-sm"><span className="text-xs font-medium text-muted-foreground">Qty</span>
+        <Input value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="text-center tabular" /></label>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={!ok}><Plus /> Add to cart</Button>
+        <Button type="button" variant="ghost" onClick={() => setOpen(false)} aria-label="Cancel"><X /></Button>
+      </div>
+    </form>
+  );
 }
 
 /** Why this item can't be sold right now (or null). */
