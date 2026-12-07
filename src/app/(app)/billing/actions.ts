@@ -65,6 +65,19 @@ export async function addLine(invoiceId: string, line: { item_id: string; quanti
   return { ok: true };
 }
 
+/** A miscellaneous charge: not on the price list, with its own description and amount ("Other charge" item). */
+export async function addMiscLine(invoiceId: string, input: { description: string; amount: number; quantity: number }): Promise<FormState> {
+  const description = input.description.trim().replace(/\s+/g, " ").slice(0, 120);
+  if (description.length < 2) return { message: "Write what the charge is for." };
+  if (!(input.amount > 0) || input.amount > 10_000_000) return { message: "Enter the amount." };
+  if (!(input.quantity > 0) || input.quantity > 1000) return { message: "Enter the quantity." };
+  const supabase = await createClient();
+  const { data: other } = await supabase.from("catalog_items").select("id").eq("is_active", true).eq("price_is_editable", true)
+    .eq("kind", "service").ilike("name", "Other charge").limit(1).maybeSingle();
+  if (!other) return { message: "The “Other charge” item is missing or switched off in Inventory → Price list. Switch it back on to add miscellaneous items." };
+  return addLine(invoiceId, { item_id: other.id, quantity: input.quantity, unit_price: input.amount, description });
+}
+
 export async function addLines(invoiceId: string, lines: Parameters<typeof addLine>[1][]): Promise<FormState> {
   for (const l of lines) {
     const r = await addLine(invoiceId, l);

@@ -14,7 +14,7 @@ import { formatPKR, todayPK, addDaysPK } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Suggestion } from "../suggestions";
 import {
-  addLine, addLines, checkout, deleteDraft, removeLine, searchCatalog, setInvoiceDiscount, updateLine,
+  addLine, addLines, addMiscLine, checkout, deleteDraft, removeLine, searchCatalog, setInvoiceDiscount, updateLine,
   type CatalogHit, type PaymentLine,
 } from "../actions";
 import { useConfirm } from "@/components/app/confirm";
@@ -37,6 +37,7 @@ export function InvoiceEditor({ invoiceId, lines, totals, suggestions, unmatched
         <section className="rounded-2xl bg-card p-5 shadow-card ring-1 ring-border">
           <h2 className="mb-4 text-lg font-semibold">Bill items</h2>
           <AddItem invoiceId={invoiceId} />
+          <MiscItem invoiceId={invoiceId} />
           <ul className="mt-4 grid gap-2">
             {lines.length === 0 && <li className="rounded-xl bg-surface p-6 text-center text-muted-foreground">No items yet — search above or tick the suggestions.</li>}
             {lines.map((l) => <LineRow key={l.id} invoiceId={invoiceId} line={l} canDiscount={perms.discount} />)}
@@ -79,7 +80,7 @@ function Suggestions({ invoiceId, items, unmatched }: { invoiceId: string; items
         </ul>
       )}
       {unmatched.length > 0 && (
-        <p className="mt-3 text-xs text-warning">Not in the price list (add them in Inventory → Price list, or use “Other charge”): {unmatched.join(", ")}</p>
+        <p className="mt-3 text-xs text-warning">Not in the price list (add them in Inventory → Price list, or use “Miscellaneous item” below): {unmatched.join(", ")}</p>
       )}
       {items.length > 0 && (
         <Button className="mt-4" disabled={pending || chosen.length === 0} onClick={() => start(async () => {
@@ -88,6 +89,40 @@ function Suggestions({ invoiceId, items, unmatched }: { invoiceId: string; items
         })}>{pending ? <Loader2 className="animate-spin" /> : <Plus />} Add {chosen.length} to bill</Button>
       )}
     </section>
+  );
+}
+
+/** Something not on the price list: what it's for + amount, printed on the bill as typed. */
+function MiscItem({ invoiceId }: { invoiceId: string }) {
+  const [open, setOpen] = useState(false);
+  const [what, setWhat] = useState("");
+  const [amount, setAmount] = useState("");
+  const [qty, setQty] = useState("1");
+  const [pending, start] = useTransition();
+  const submit = () => start(async () => {
+    const r = await addMiscLine(invoiceId, { description: what, amount: Number(amount), quantity: Number(qty) || 1 });
+    if (!r.ok) { toast.error(r.message); return; }
+    toast.success("Added to the bill.");
+    setWhat(""); setAmount(""); setQty("1"); setOpen(false);
+  });
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)} className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:underline">
+      <Plus className="size-4" /> Miscellaneous item <span className="font-normal text-muted-foreground">— not on the price list</span>
+    </button>
+  );
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="mt-3 grid gap-2 rounded-xl bg-surface p-3 ring-1 ring-border sm:grid-cols-[minmax(0,1fr)_8rem_5rem_auto] sm:items-end">
+      <label className="grid gap-1 text-sm"><span className="text-xs font-medium text-muted-foreground">What is it for?</span>
+        <Input autoFocus value={what} onChange={(e) => setWhat(e.target.value)} maxLength={120} placeholder="e.g. Nail trim, Cone collar" /></label>
+      <label className="grid gap-1 text-sm"><span className="text-xs font-medium text-muted-foreground">Amount (Rs.)</span>
+        <Input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="text-right tabular" placeholder="0" /></label>
+      <label className="grid gap-1 text-sm"><span className="text-xs font-medium text-muted-foreground">Qty</span>
+        <Input value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="text-center tabular" /></label>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={pending || what.trim().length < 2 || !(Number(amount) > 0)}>{pending ? <Loader2 className="animate-spin" /> : <Plus />} Add</Button>
+        <Button type="button" variant="ghost" onClick={() => setOpen(false)} aria-label="Cancel"><X /></Button>
+      </div>
+    </form>
   );
 }
 

@@ -15,7 +15,8 @@ export default async function PosPage() {
   const me = await requireStaff("pos.use");
   const supabase = await createClient();
   const [initial, popular, methods, { data: deliveryItem }, { count: openDeliveries }] = await Promise.all([
-    searchRetail(""), popularRetail(), paymentMethods(),
+    // The whole store list: the register searches it in the browser, so typing never waits for the server.
+    searchRetail("", 2000), popularRetail(), paymentMethods(),
     supabase.from("catalog_items").select("sale_price").eq("system_role", "delivery_charge").maybeSingle(),
     supabase.from("invoices").select("id", { count: "exact", head: true }).eq("fulfilment", "home_delivery").eq("status", "issued").in("delivery_status", ["pending", "dispatched"]),
   ]);

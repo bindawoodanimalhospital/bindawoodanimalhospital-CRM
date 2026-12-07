@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { Check, Loader2, MapPin, Minus, Package, Plus, Printer, ScanBarcode, Search, ShoppingBag, Store, Trash2, Truck, User, X, Zap } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatPKR, addDaysPK, todayPK } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { indexItems, matchItems } from "@/lib/product-search";
 import { customerAddress, searchCustomers, type CustomerOption } from "../customers/actions";
 import { findByCode, posCheckout, searchRetail, type RetailItem } from "./actions";
 
@@ -21,7 +22,11 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
   initial: RetailItem[]; popular?: RetailItem[]; methods: Method[]; canDiscount: boolean; defaultDeliveryCharge: number;
 }) {
   const [q, setQ] = useState("");
-  const [items, setItems] = useState(initial);
+  // The whole store list, searched here as you type (no waiting on the server); refreshed after each sale for stock.
+  const [catalog, setCatalog] = useState(initial);
+  const index = useMemo(() => indexItems(catalog), [catalog]);
+  const typed = useDeferredValue(q);
+  const items = useMemo(() => matchItems(index, typed), [index, typed]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customer, setCustomer] = useState<CustomerOption | null>(null);
   // Walk-in buyer: just a name for the bill and receipt — no registration.
@@ -46,11 +51,6 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
   const scan = useRef<HTMLInputElement>(null);
   const key = useRef(newKey());
 
-  useEffect(() => {
-    const t = setTimeout(async () => setItems(await searchRetail(q)), 200);
-    return () => clearTimeout(t);
-  }, [q]);
-
   const chooseCustomer = async (c: CustomerOption | null) => {
     setCustomer(c);
     if (c) setWalkIn(null);
@@ -65,7 +65,7 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
   };
   const setQty = (id: string, qty: number) => setCart((c) => c.flatMap((x) => {
     if (x.item.id !== id) return [x];
-    if (qty <= 0) return [];
+    if (qty <= 0) { setTimeout(() => scan.current?.focus(), 0); return []; }
     if (x.item.stock != null && qty > x.item.stock) { toast.error(`Only ${x.item.stock} in stock.`); return [x]; }
     return [{ ...x, qty }];
   }));
@@ -77,9 +77,29 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
     const code = input.value.trim();
     if (!code) return;
     input.value = "";                                   // ready for the next scan straight away
-    const hit = await findByCode(code);
+    // The loaded list first (instant); the server only for a code it doesn't have.
+    const local = catalog.find((i) => i.barcode === code || i.sku === code);
+    const hit = local ?? await findByCode(code);
     if (hit) addAndClear(hit); else setQ(code);
   };
+
+  // A barcode scanner types into whatever is selected. When nothing that takes typing is selected (e.g. right after
+  // the bin icon removed an item), send the keys to the scan box so the scan still works.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.key.length !== 1 || e.key === " " || e.key === "/") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const box = scan.current;
+      if (!box) return;
+      e.preventDefault();
+      box.focus();
+      box.value += e.key;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const subtotal = cart.reduce((s, l) => s + l.price * l.qty - l.discount, 0);
   const deliveryCharge = delivery ? Math.max(0, Number(charge) || 0) : 0;
@@ -118,7 +138,7 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
         document.getElementById("checkout")?.scrollTo({ top: 0, behavior: "smooth" });
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
-      setItems(await searchRetail(q));
+      setCatalog(await searchRetail("", 2000));
     } else toast.error(r.message);
   });
 
@@ -168,7 +188,12 @@ export function Register({ initial, popular = [], methods, canDiscount, defaultD
           ) : (
             <SizesCard key={card.key} card={card} onAdd={addAndClear} />
           ))}
-          {items.length === 0 && <p className="col-span-full rounded-2xl bg-surface p-8 text-center text-muted-foreground">No store products found. Add them in Inventory with “Sold in pet store” ticked.</p>}
+          {items.length === 0 && (
+            <p className="col-span-full rounded-2xl bg-surface p-8 text-center text-muted-foreground">
+              {catalog.length === 0 ? "No store products found. Add them in Inventory with “Sold in pet store” ticked."
+                : <>Nothing matches “{q.trim()}”. Try fewer letters or another word, or <button type="button" className="font-semibold text-brand underline" onClick={() => setQ("")}>show all products</button>.</>}
+            </p>
+          )}
         </div>
       </section>
 
