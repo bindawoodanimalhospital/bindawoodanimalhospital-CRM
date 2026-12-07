@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import { Command as Cmdk } from "cmdk";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import { prettifyPhones } from "@/lib/phone";
 import { cn } from "@/lib/utils";
@@ -88,6 +87,20 @@ export function GlobalSearch({ actions = [] }: { actions?: QuickAction[] }) {
   const [result, setResult] = useState<{ key: string; hits: Hit[] }>({ key: "", hits: [] });
   const seq = useRef(0);
   const input = useRef<HTMLInputElement>(null);
+  // The bar at the top is a real text box: what's typed there (even before the page was ready) opens the search with it.
+  const bar = useRef<HTMLInputElement>(null);
+  const opening = useRef(false);
+  const takeBar = useCallback(() => {
+    const el = bar.current;
+    if (!el) return;
+    const typed = el.value;
+    el.value = "";
+    if (typed) setQuery((prev) => (opening.current ? prev + typed : typed));
+    opening.current = true;
+    setOpen(true);
+  }, []);
+  useEffect(() => { if (!open) opening.current = false; }, [open]);
+  useEffect(() => { if (bar.current?.value) takeBar(); }, [takeBar]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -158,12 +171,14 @@ export function GlobalSearch({ actions = [] }: { actions?: QuickAction[] }) {
 
   return (
     <>
-      <Button variant="ghost" onClick={() => setOpen(true)} data-open-search=""
-        className="h-11 w-full max-w-xl justify-start gap-2.5 rounded-xl bg-muted/80 px-4 font-normal text-muted-foreground ring-1 ring-transparent hover:bg-muted hover:ring-border">
-        <Search className="size-[18px]" />
-        <span className="truncate">Search owners, pets, phone, bills, products…</span>
-        <kbd className="ml-auto hidden rounded-md border bg-card px-1.5 py-0.5 font-mono text-[10px] sm:inline">Ctrl K</kbd>
-      </Button>
+      <div className="relative w-full max-w-xl">
+        <Search className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-muted-foreground" />
+        <input ref={bar} type="text" data-open-search="" autoComplete="off" spellCheck={false} enterKeyHint="search"
+          aria-label="Search owners, pets, phone, bills, products" placeholder="Search owners, pets, phone, bills, products…"
+          onClick={takeBar} onInput={takeBar} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); takeBar(); } }}
+          className="h-11 w-full min-w-0 truncate rounded-xl bg-muted/80 pr-4 pl-11 text-sm text-foreground ring-1 ring-transparent outline-none placeholder:text-muted-foreground hover:bg-muted hover:ring-border focus:ring-brand-muted sm:pr-20" />
+        <kbd className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded-md border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">Ctrl K</kbd>
+      </div>
       <Dialog open={open} onOpenChange={(o) => {
         // Closed without opening anything: still record what was searched for.
         if (!o && searchable) logActivity("search", { q: trimmed.slice(0, 100), scope, results: hits.length, opened: null });

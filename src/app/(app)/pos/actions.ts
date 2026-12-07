@@ -18,11 +18,12 @@ export type RetailItem = {
 
 const RETAIL = "id, name, category, brand, sale_price, price_is_editable, unit, track_stock, barcode, sku, family_id, size_label, size_grams, is_available, product_families(name)";
 
-export async function searchRetail(q: string): Promise<RetailItem[]> {
+/** Store products matching q (all of them when q is empty, up to `limit`), every size of a matched product included. */
+export async function searchRetail(q: string, limit = 60): Promise<RetailItem[]> {
   await assertCan("pos.use");
   const term = q.replace(/[^\p{L}\p{N} .\-]/gu, "").trim();
   const supabase = await createClient();
-  let query = supabase.from("catalog_items").select(RETAIL).eq("is_active", true).eq("is_retail", true).order("name").limit(60);
+  let query = supabase.from("catalog_items").select(RETAIL).eq("is_active", true).eq("is_retail", true).order("name").limit(limit);
   if (term) query = query.or(`name.ilike.%${term}%,brand.ilike.%${term}%,category.ilike.%${term}%,barcode.eq.${term},sku.eq.${term}`);
   const { data: hits } = await query;
   // Show every size of a product that matched, so the size buttons are complete.
