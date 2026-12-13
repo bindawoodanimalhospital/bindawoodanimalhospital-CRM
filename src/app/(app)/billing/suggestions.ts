@@ -43,6 +43,12 @@ export async function visitSuggestions(visitId: string): Promise<{ suggestions: 
     supabase.from("consultations").select("id, treatments_given").eq("visit_id", visitId),
   ]);
 
+  for (const k of await billedAnywhere([
+    ...(sx.data ?? []).map((s) => s.id),
+    ...(sx.data ?? []).flatMap((s) => ((s.surgery_consumables ?? []) as { id: string }[]).map((m) => m.id)),
+    ...(adm.data ?? []).map((a) => a.id),
+  ])) already.add(k);
+
   if (visit.visit_type_id) {
     push("visits", visit.id, find((c) => c.appointment_type_id === visit.visit_type_id), 1, "Visit fee", "Visit fee (no price set for this visit type)");
   }
@@ -101,4 +107,56 @@ export async function visitSuggestions(visitId: string): Promise<{ suggestions: 
     push("admissions", a.id, find((c) => c.is_ward_daily_fee), days, `Ward stay (${days} day${days > 1 ? "s" : ""})`, "Ward stay");
   }
   return { suggestions: out, unmatched };
+}
+
+/** source_table:source_id keys of these records that are already on a bill (drafts and issued; not void). */
+async function billedAnywhere(ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const supabase = await createClient();
+  const { data } = await supabase.from("invoice_items").select("source_table, source_id, invoices!inner(status)")
+    .in("source_id", ids).neq("invoices.status", "void");
+  return (data ?? []).map((b) => `${b.source_table}:${b.source_id}`);
+}
+
+/** A surgery's bill: the procedure, materials used and the ward stay after it — whatever isn't billed yet. */
+export async function surgerySuggestions(surgeryIds: string[]): Promise<{ suggestions: Suggestion[]; unmatched: string[] }> {
+  if (!surgeryIds.length) return { suggestions: [], unmatched: [] };
+  const supabase = await createClient();
+  const [{ data: catalog }, { data: sx }, { data: adm }] = await Promise.all([
+    supabase.from("catalog_items").select("id, name, kind, sale_price, procedure_id, is_ward_daily_fee").eq("is_active", true),
+    supabase.from("surgeries").select("id, procedure_id, procedure_name, surgery_consumables(id, product_id, item_name, quantity)")
+      .in("id", surgeryIds).neq("status", "cancelled"),
+    supabase.from("admissions").select("id, admitted_at, discharged_at, status").in("surgery_id", surgeryIds).neq("status", "cancelled"),
+  ]);
+  const items = catalog ?? [];
+  const consumables = (sx ?? []).flatMap((s) => (s.surgery_consumables ?? []) as { id: string; product_id: string | null; item_name: string; quantity: number }[]);
+  const already = new Set(await billedAnywhere([...(sx ?? []).map((s) => s.id), ...consumables.map((m) => m.id), ...(adm ?? []).map((a) => a.id)]));
+  const out: Suggestion[] = [];
+  const unmatched: string[] = [];
+  const push = (source_table: string, source_id: string, item: (typeof items)[number] | undefined, quantity: number, reason: string, label: string) => {
+    if (already.has(`${source_table}:${source_id}`)) return;
+    if (!item) { unmatched.push(label); return; }
+    out.push({ key: `${source_table}:${source_id}`, item_id: item.id, name: item.name, quantity, unit_price: Number(item.sale_price),
+      reason, source_table, source_id, kind: item.kind });
+  };
+  for (const s of sx ?? []) {
+    push("surgeries", s.id, items.find((c) => c.procedure_id === s.procedure_id), 1, "Surgery", s.procedure_name);
+    for (const m of (s.surgery_consumables ?? []) as { id: string; product_id: string | null; item_name: string; quantity: number }[]) {
+      if (m.product_id) push("surgery_consumables", m.id, items.find((c) => c.id === m.product_id), Number(m.quantity), "Surgery material", m.item_name);
+    }
+  }
+  for (const a of adm ?? []) {
+    const end = a.discharged_at ? new Date(a.discharged_at) : new Date();
+    const days = Math.max(1, Math.ceil((end.getTime() - new Date(a.admitted_at).getTime()) / 86400_000));
+    push("admissions", a.id, items.find((c) => c.is_ward_daily_fee), days, `Ward stay after surgery (${days} day${days > 1 ? "s" : ""})`, "Ward stay");
+  }
+  return { suggestions: out, unmatched };
+}
+
+/** A bill for a pet with no visit: offer its surgeries of the last 6 months that aren't billed yet. */
+export async function petSurgerySuggestions(petId: string): Promise<{ suggestions: Suggestion[]; unmatched: string[] }> {
+  const supabase = await createClient();
+  const since = new Date(Date.now() - 183 * 86400_000).toISOString();
+  const { data } = await supabase.from("surgeries").select("id").eq("pet_id", petId).neq("status", "cancelled").gte("created_at", since);
+  return surgerySuggestions((data ?? []).map((s) => s.id));
 }

@@ -31,6 +31,21 @@ export async function createInvoice(customerId: string, petId?: string | null, v
   redirect(`/billing/${data.id}`);
 }
 
+/** Opens the surgery's draft bill, or starts one linked to the surgery (and its visit, if it came from one). */
+export async function billSurgery(surgeryId: string): Promise<FormState> {
+  await assertCan("billing.create");
+  const supabase = await createClient();
+  const { data: s } = await supabase.from("surgeries").select("customer_id, pet_id, visit_id").eq("id", surgeryId).single();
+  if (!s) return { message: "Surgery not found." };
+  const { data: existing } = await supabase.from("invoices").select("id").eq("surgery_id", surgeryId).eq("status", "draft").limit(1).maybeSingle();
+  if (existing) redirect(`/billing/${existing.id}`);
+  const { data, error } = await supabase.from("invoices")
+    .insert({ customer_id: s.customer_id, pet_id: s.pet_id, visit_id: s.visit_id ?? null, surgery_id: surgeryId, kind: "clinic" }).select("id").single();
+  if (error) return { message: dbErrorMessage(error) };
+  refresh();
+  redirect(`/billing/${data.id}`);
+}
+
 export async function billVisit(visitId: string): Promise<FormState> {
   await assertCan("billing.create");
   const supabase = await createClient();

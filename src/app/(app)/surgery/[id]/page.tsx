@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { BedDouble, OctagonAlert, Phone } from "lucide-react";
+import { BedDouble, OctagonAlert, Phone, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader, StatusPill } from "@/components/app/page-header";
 import { NoticeToast } from "@/components/app/notice-toast";
@@ -12,6 +12,7 @@ import { getDoctors, getKennels, getSetting, getStaffOptions } from "@/lib/queri
 import { formatAge } from "@/lib/format";
 import { SURGERY_LABEL, SURGERY_TONE, URGENCY } from "@/lib/clinic";
 import { AdmitDialog } from "../../ward/admit-dialog";
+import { BillSurgeryButton } from "../../billing/bill-visit-button";
 import { ConsentDialog } from "./consent-dialog";
 import { SurgeryWorkspace, type SurgeryData } from "./workspace";
 import { withContact } from "@/lib/contacts";
@@ -38,13 +39,19 @@ export default async function SurgeryDetailPage({ params }: PageProps<"/surgery/
     .eq("id", id).maybeSingle();
   if (!s) notFound();
 
-  const [doctors, staff, kennels, consentText, checklist, { data: admission }, { data: names }] = await Promise.all([
+  const [doctors, staff, kennels, consentText, checklist, { data: admission }, { data: names }, { data: bills }] = await Promise.all([
     getDoctors(), getStaffOptions(), getKennels(),
     getSetting<{ en: string; ur: string; status?: string }>("surgery.consent_text"),
     getSetting<string[]>("surgery.preop_checklist"),
     supabase.from("admissions").select("id").eq("surgery_id", id).order("admitted_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("staff").select("id, full_name"),
+    // Bills for this surgery: its own bill, or its procedure billed on the visit's bill.
+    supabase.from("invoices").select("id, number, status, surgery_id, invoice_items!left(source_table, source_id)").neq("status", "void")
+      .or(`surgery_id.eq.${id}${s.visit_id ? `,visit_id.eq.${s.visit_id}` : ""}`),
   ]);
+  const surgeryBill = (bills ?? []).find((b) => b.surgery_id === id
+    || ((b.invoice_items ?? []) as { source_table: string | null; source_id: string | null }[]).some((i) => i.source_table === "surgeries" && i.source_id === id));
+  const canBill = me.can("billing.create") && s.status !== "cancelled";
   const nameOf = new Map((names ?? []).map((n) => [n.id, n.full_name]));
 
   type Pet = { id: string; name: string; sex: string; date_of_birth: string | null; dob_is_estimate: boolean; special_handling: string | null;
@@ -90,7 +97,14 @@ export default async function SurgeryDetailPage({ params }: PageProps<"/surgery/
         }
         description={[s.code, pet.species?.name, pet.breeds?.name ?? pet.breed_text, pet.sex !== "unknown" ? pet.sex : null,
           formatAge(pet.date_of_birth, pet.dob_is_estimate)].filter(Boolean).join(" · ")}
-        actions={owner.phone && <Button asChild variant="outline"><a href={`tel:${owner.phone}`}><Phone /> {owner.full_name}</a></Button>}
+        actions={<>
+          {surgeryBill ? (
+            <Button asChild variant={surgeryBill.status === "draft" ? "default" : "outline"}>
+              <Link href={`/billing/${surgeryBill.id}`}><Receipt /> {surgeryBill.status === "draft" ? "Open surgery bill (draft)" : `Bill ${surgeryBill.number}`}</Link>
+            </Button>
+          ) : canBill && <BillSurgeryButton surgeryId={s.id} />}
+          {owner.phone && <Button asChild variant="outline"><a href={`tel:${owner.phone}`}><Phone /> {owner.full_name}</a></Button>}
+        </>}
       />
 
       {(pet.special_handling || alerts.length > 0) && (

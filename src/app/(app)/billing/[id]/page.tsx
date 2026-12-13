@@ -15,7 +15,7 @@ import { ServiceLocationControl } from "@/components/app/service-location";
 import { setInvoiceServiceLocation } from "../actions";
 import { DeliveryActions } from "../../pos/deliveries/delivery-actions";
 import { formatPhone } from "@/lib/phone";
-import { visitSuggestions } from "../suggestions";
+import { petSurgerySuggestions, surgerySuggestions, visitSuggestions } from "../suggestions";
 import { InvoiceEditor, type Line } from "./editor";
 import { IssuedPanel, type IssuedLine, type PaymentRow } from "./issued";
 import { withContact } from "@/lib/contacts";
@@ -46,7 +46,11 @@ export default async function InvoicePage({ params }: PageProps<"/billing/[id]">
     .sort((a, b) => a.sort_order - b.sort_order);
   const [credit, prevBal, visitLines] = await Promise.all([customer ? customerCredit(customer.id) : Promise.resolve(0),
     customer && inv.status !== "void" ? previousBalance(customer.id, inv.id, inv.issued_at) : Promise.resolve(null),
-    inv.status === "draft" && inv.visit_id ? visitSuggestions(inv.visit_id) : Promise.resolve({ suggestions: [], unmatched: [] })]);
+    inv.status !== "draft" ? Promise.resolve({ suggestions: [], unmatched: [] })
+      : inv.visit_id ? visitSuggestions(inv.visit_id)
+      : inv.surgery_id ? surgerySuggestions([inv.surgery_id])
+      : inv.pet_id ? petSurgerySuggestions(inv.pet_id)
+      : Promise.resolve({ suggestions: [], unmatched: [] })]);
   const methodsNoWriteOff = methods.filter((m) => m.key !== "write_off");
 
   const title = inv.status === "draft" ? "New bill" : `Bill ${inv.number}`;
