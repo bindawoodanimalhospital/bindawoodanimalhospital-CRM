@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getSetting } from "@/lib/queries";
 import { ClinicProfileForm, SpeciesManager, WordingForms } from "./widgets";
 
+import { storePolicy } from "@/lib/store-policy";
+
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function SettingsPage() {
@@ -18,7 +20,7 @@ export default async function SettingsPage() {
     supabase.from("species").select("id, name, breeds(id, name, is_active)").order("sort_order")
       .order("name", { referencedTable: "breeds" }),
     getSetting<{ en: string; ur: string; status?: string }>("surgery.consent_text"),
-    getSetting<{ invoice_footer?: string }>("billing.config"),
+    getSetting<{ invoice_footer?: string; store_policy?: string[] }>("billing.config"),
   ]);
 
   return (
@@ -53,7 +55,7 @@ export default async function SettingsPage() {
             <CardTitle>Printed wording</CardTitle>
             <CardDescription>Your own words on the consent form and at the bottom of bills and receipts.</CardDescription>
           </CardHeader>
-          <CardContent><WordingForms consent={consent ?? { en: "", ur: "" }} footer={billing?.invoice_footer ?? ""} /></CardContent>
+          <CardContent><WordingForms consent={consent ?? { en: "", ur: "" }} footer={billing?.invoice_footer ?? ""} policy={storePolicy(billing)} /></CardContent>
         </Card>
         <Card>
           <CardHeader>

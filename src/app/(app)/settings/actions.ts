@@ -66,6 +66,18 @@ export async function saveConsentWording(en: string, ur: string, approve: boolea
 }
 
 /** The short line printed at the bottom of bills and receipts (e.g. "Thank you for trusting us with your pet."). */
+export async function saveStorePolicy(text: string): Promise<FormState> {
+  const me = await assertCan("settings.manage");
+  const supabase = await createClient();
+  const lines = text.split(/\r?\n/).map((l) => l.trim().replace(/^[•*\-]\s*/, "")).filter(Boolean).slice(0, 6).map((l) => l.slice(0, 160));
+  const { data } = await supabase.from("system_settings").select("value").eq("key", "billing.config").maybeSingle();
+  const value = { ...((data?.value as Record<string, unknown>) ?? {}), store_policy: lines };
+  const { error } = await supabase.from("system_settings").update({ value, updated_by: me.id }).eq("key", "billing.config");
+  if (error) return { message: dbErrorMessage(error) };
+  revalidatePath("/settings");
+  return { ok: true, message: lines.length ? "Returns & exchanges rules saved." : "Returns & exchanges box removed from receipts." };
+}
+
 export async function saveBillFooter(text: string): Promise<FormState> {
   const me = await assertCan("settings.manage");
   const supabase = await createClient();

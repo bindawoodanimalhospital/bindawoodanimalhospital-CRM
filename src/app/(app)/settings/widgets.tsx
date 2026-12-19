@@ -10,7 +10,7 @@ import { FormField } from "@/components/app/form-field";
 import { useFormAction } from "@/hooks/use-form-action";
 import { formatPhone } from "@/lib/phone";
 import { cn } from "@/lib/utils";
-import { addBreed, addSpecies, saveBillFooter, saveClinicProfile, saveConsentWording, setBreedActive } from "./actions";
+import { addBreed, addSpecies, saveBillFooter, saveClinicProfile, saveConsentWording, saveStorePolicy, setBreedActive } from "./actions";
 
 export function ClinicProfileForm({ profile }: { profile: Record<string, string> }) {
   const { pending, onSubmit, errors } = useFormAction(saveClinicProfile);
@@ -102,10 +102,11 @@ export function SpeciesManager({ species }: { species: Species[] }) {
 }
 
 /** Consent wording (English / Urdu) with Save draft / Approve, and the bill footer line. */
-export function WordingForms({ consent, footer }: { consent: { en: string; ur: string; status?: string }; footer: string }) {
+export function WordingForms({ consent, footer, policy }: { consent: { en: string; ur: string; status?: string }; footer: string; policy: string[] }) {
   const [en, setEn] = useState(consent.en ?? "");
   const [ur, setUr] = useState(consent.ur ?? "");
   const [foot, setFoot] = useState(footer);
+  const [rules, setRules] = useState(policy.join("\n"));
   const [pending, start] = useTransition();
   const run = (p: Promise<{ ok?: boolean; message?: string }>) => start(async () => { const r = await p; if (r.ok) toast.success(r.message); else toast.error(r.message ?? "Couldn't save"); });
   return (
@@ -128,6 +129,12 @@ export function WordingForms({ consent, footer }: { consent: { en: string; ur: s
         <p className="font-semibold">Line at the bottom of bills and receipts</p>
         <Input value={foot} onChange={(e) => setFoot(e.target.value)} placeholder="e.g. Thank you for trusting us with your pet." maxLength={160} />
         <div className="flex justify-end"><Button variant="outline" disabled={pending} onClick={() => run(saveBillFooter(foot))}>Save footer</Button></div>
+      </div>
+      <div className="grid gap-3 border-t pt-5">
+        <p className="font-semibold">Returns &amp; exchanges</p>
+        <p className="text-sm text-muted-foreground">Printed in a box on receipts and bills that include pet store products. One rule per line; leave empty to remove the box.</p>
+        <Textarea rows={3} value={rules} onChange={(e) => setRules(e.target.value)} placeholder="Items can be exchanged within 48 hours with this receipt." />
+        <div className="flex justify-end"><Button variant="outline" disabled={pending} onClick={() => run(saveStorePolicy(rules))}>Save rules</Button></div>
       </div>
     </div>
   );

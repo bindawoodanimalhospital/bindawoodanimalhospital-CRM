@@ -12,9 +12,11 @@ import { formatPhone } from "@/lib/phone";
 import { withContact } from "@/lib/contacts";
 import { previousBalance } from "@/lib/billing";
 
+import { storePolicy } from "@/lib/store-policy";
+
 export const metadata: Metadata = { title: "Bill" };
 
-type Item = { description: string; quantity: number; unit_price: number; discount_amount: number; line_total: number; returned_qty: number; sort_order: number; line_role: string | null };
+type Item = { description: string; kind: string; quantity: number; unit_price: number; discount_amount: number; line_total: number; returned_qty: number; sort_order: number; line_role: string | null };
 
 export default async function InvoicePrint({ params, searchParams }: PageProps<"/print/invoice/[id]">) {
   const me = await requireStaff();
@@ -27,9 +29,9 @@ export default async function InvoicePrint({ params, searchParams }: PageProps<"
       returned_amount, balance, issued_at, issued_by, void_reason, notes, walk_in_name, customer_id, pet_id, visit_id, is_previous_balance, previous_ref,
       customers(full_name, code, customer_contacts(phone, whatsapp), area), pets(name, code, species(name)), visits(pet_id, pets(name, code, species(name))),
       fulfilment, delivery_status, delivery_address, delivery_notes, service_location, service_address,
-      invoice_items(description, quantity, unit_price, discount_amount, line_total, returned_qty, sort_order, line_role), dues(promised_date, status)`).eq("id", id).maybeSingle(),
+      invoice_items(description, kind, quantity, unit_price, discount_amount, line_total, returned_qty, sort_order, line_role), dues(promised_date, status)`).eq("id", id).maybeSingle(),
     getSetting<ClinicProfile>("clinic.profile"),
-    getSetting<{ invoice_footer?: string }>("billing.config"),
+    getSetting<{ invoice_footer?: string; store_policy?: string[] }>("billing.config"),
     supabase.from("payment_allocations").select("amount, payments(kind, method, received_at, reference)").eq("invoice_id", id).order("id"),
     supabase.from("payment_methods").select("key, label"),
   ]);
@@ -40,6 +42,8 @@ export default async function InvoicePrint({ params, searchParams }: PageProps<"
   const items = all.filter((i) => i.line_role !== "delivery_charge");
   const deliveryLine = all.find((i) => i.line_role === "delivery_charge") ?? null;
   const isDelivery = inv.fulfilment === "home_delivery";
+  // Returns & exchanges rules: printed whenever products were sold (not on service-only bills).
+  const policy = inv.kind === "store" || items.some((i) => i.kind === "product") ? storePolicy(cfg) : [];
   const isHomeVisit = inv.service_location === "home_visit";
   const customer = withContact(inv.customers as unknown as { full_name: string; area: string | null } | null);
   const pet = inv.pets as unknown as { name: string; code: string } | null;
@@ -165,6 +169,15 @@ export default async function InvoicePrint({ params, searchParams }: PageProps<"
             </p>
           )}
 
+          {policy.length > 0 && (
+            <div className="mt-2 border border-dashed border-ink p-1.5">
+              <p className="text-center font-bold tracking-wide">RETURNS &amp; EXCHANGES</p>
+              <ul className="mt-0.5 grid gap-0.5">
+                {policy.map((l) => <li key={l} className="flex gap-1"><span>•</span><span>{l}</span></li>)}
+              </ul>
+            </div>
+          )}
+
           {/* Thanks */}
           <div className="mt-3 text-center">
             <p className="flex items-center justify-center gap-1 font-bold">
@@ -229,6 +242,12 @@ export default async function InvoicePrint({ params, searchParams }: PageProps<"
         <p className="mt-4 rounded-lg border-2 border-brand p-2 text-sm"><b>Balance {formatPKR(inv.balance)}</b> — promised by {formatDate(due.promised_date)}.</p>
       )}
       {inv.notes && <p className="mt-4 text-sm">{inv.notes}</p>}
+      {policy.length > 0 && (
+        <div className="mt-6 rounded-lg border border-ink/30 px-3 py-2 text-xs">
+          <p className="font-semibold uppercase tracking-wide">Returns &amp; exchanges</p>
+          <ul className="mt-1 grid list-disc gap-0.5 pl-4">{policy.map((l) => <li key={l}>{l}</li>)}</ul>
+        </div>
+      )}
     </PrintShell>
   );
 }
